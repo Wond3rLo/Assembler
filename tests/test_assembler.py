@@ -1,42 +1,51 @@
-"""Тесты парсера и промежуточного представления ассемблера УВМ."""
+"""Тесты парсера и кодогенератора ассемблера УВМ."""
 
-import io
 from contextlib import redirect_stdout
+import io
 from pathlib import Path
+import tempfile
 import unittest
 
 from assembler import assemble_file
+from encoder import encode_instruction
 from parser import parse_program
 
 
-class TestAssemblerStageOne(unittest.TestCase):
-    """Проверка трансляции тестовых команд из спецификации Варианта №27."""
+class TestAssemblerStageTwo(unittest.TestCase):
+    """Проверка генерации машинного кода из спецификации Варианта №27."""
 
-    def test_spec_instructions_ir(self) -> None:
-        """Проверяет соответствие полей и значений спецификации УВМ."""
+    def test_spec_instructions_bytes(self) -> None:
+        """Проверяет точное совпадение байтовых последовательностей тестов."""
         spec_path = Path(__file__).parent / "spec_test.uvm"
         instructions = parse_program(spec_path.read_text(encoding="utf-8"))
+        encoded = [encode_instruction(ins) for ins in instructions]
         expected = [
-            {"A": 5, "B": 147, "C": 343},
-            {"A": 1, "B": 666, "C": 576, "D": 335},
-            {"A": 10, "B": 17, "C": 246},
-            {"A": 0, "B": 947, "C": 745},
+            bytes([0x35, 0x09, 0x00, 0xAE, 0x02]),
+            bytes([0xA1, 0x29, 0x00, 0x80, 0x04, 0xC0, 0x53]),
+            bytes([0x1A, 0x01, 0x00, 0xEC, 0x01, 0x00]),
+            bytes([0x30, 0x3B, 0x00, 0xD2, 0x05, 0x00]),
         ]
-        self.assertEqual([ins.fields for ins in instructions], expected)
+        self.assertEqual(encoded, expected)
 
-    def test_cli_test_mode_output(self) -> None:
-        """Проверяет вывод промежуточного представления в режиме -t."""
+    def test_cli_binary_output_and_test_mode(self) -> None:
+        """Проверяет запись бинарного файла, вывод размера и режима -t."""
         spec_path = Path(__file__).parent / "spec_test.uvm"
-        buffer = io.StringIO()
-        with redirect_stdout(buffer):
-            assemble_file(spec_path, test_mode=True)
-        expected_lines = [
-            "(A=5, B=147, C=343)",
-            "(A=1, B=666, C=576, D=335)",
-            "(A=10, B=17, C=246)",
-            "(A=0, B=947, C=745)",
-        ]
-        self.assertEqual(buffer.getvalue().strip().splitlines(), expected_lines)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            out_path = Path(tmp_dir) / "out.bin"
+            buffer = io.StringIO()
+            with redirect_stdout(buffer):
+                raw = assemble_file(spec_path, out_path, test_mode=True)
+            self.assertEqual(out_path.read_bytes(), raw)
+            self.assertEqual(len(raw), 24)
+            lines = buffer.getvalue().strip().splitlines()
+            expected_lines = [
+                "Размер двоичного файла: 24 байт",
+                "0x35, 0x09, 0x00, 0xAE, 0x02",
+                "0xA1, 0x29, 0x00, 0x80, 0x04, 0xC0, 0x53",
+                "0x1A, 0x01, 0x00, 0xEC, 0x01, 0x00",
+                "0x30, 0x3B, 0x00, 0xD2, 0x05, 0x00",
+            ]
+            self.assertEqual(lines, expected_lines)
 
     def test_invalid_syntax_raises(self) -> None:
         """Проверяет генерацию исключения при некорректной команде."""
